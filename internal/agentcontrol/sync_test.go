@@ -284,6 +284,61 @@ func TestSyncRemovesTheFileWhenNoDefenseClawRulesAreBound(t *testing.T) {
 	}
 }
 
+// Agent Control matches a binding's target type exactly. A sync configured
+// with the other spelling gets a valid empty snapshot; it must not remove
+// the rules in force.
+func TestSyncRefusesAnEmptySnapshotWhenTheOtherTargetTypeHasControls(t *testing.T) {
+	base := defaultPackDir(t)
+	var failOther bool
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Query().Get("target_type") {
+		case "log_stream":
+			if failOther {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			_, _ = w.Write(body(t, testControl(4, testRule("AC-WIRE")), otherControl(5)))
+		default:
+			_, _ = w.Write(body(t, otherControl(5)))
+		}
+	}))
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	options := Options{
+		Source:      testSource(server.URL),
+		BasePackDir: base,
+		OutPath:     filepath.Join(dir, RuleFileName),
+		Client:      NewHTTPClient(5 * time.Second),
+	}
+	if result := Sync(context.Background(), options); result.Result != ResultChanged {
+		t.Fatalf("log_stream sync %+v", result)
+	}
+	good, _ := os.ReadFile(options.OutPath)
+
+	options.Source.TargetType = "agent_stream"
+	result := Sync(context.Background(), options)
+	if result.Result != ResultRejected || result.Error == nil || result.Error.Code != "target_type_mismatch" {
+		t.Fatalf("agent_stream sync %+v, want target_type_mismatch", result)
+	}
+	if now, err := os.ReadFile(options.OutPath); err != nil || string(now) != string(good) {
+		t.Fatal("the mismatched sync changed the synced rule file")
+	}
+
+	mu.Lock()
+	failOther = true
+	mu.Unlock()
+	result = Sync(context.Background(), options)
+	if result.Result != ResultFailed || result.Error == nil || result.Error.Code != "target_check_failed" {
+		t.Fatalf("sync %+v, want target_check_failed when the other spelling cannot be checked", result)
+	}
+	if _, err := os.Stat(options.OutPath); err != nil {
+		t.Fatal("an unchecked empty snapshot removed the synced rule file")
+	}
+}
+
 func TestSyncDryRunWritesNothing(t *testing.T) {
 	base := defaultPackDir(t)
 	server := newControlServer(t, body(t, testControl(4, testRule("AC-WIRE"))))

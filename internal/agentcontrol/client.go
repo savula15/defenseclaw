@@ -50,7 +50,31 @@ var (
 	headerNamePattern = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
 	targetIDPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 	envNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	// agentNamePattern and the 10 to 255 length are Agent Control's agent
+	// name rules (agent_control_models.agent.normalize_agent_name).
+	agentNamePattern = regexp.MustCompile(`^[a-z0-9:_-]{10,255}$`)
 )
+
+// NormalizeAgentName applies Agent Control's normalization (trim, lower
+// case) and rules, so a name Agent Control would refuse fails here first.
+func NormalizeAgentName(name string) (string, error) {
+	normalized := strings.ToLower(strings.TrimSpace(name))
+	if !agentNamePattern.MatchString(normalized) {
+		return "", fail("agent_invalid",
+			"the agent name must be 10 to 255 characters of lower case letters, digits, ':', '_' or '-', as Agent Control requires")
+	}
+	return normalized, nil
+}
+
+// AlternateTargetType is the other spelling of a log stream target type.
+// Agent Control matches a binding's type exactly, while the platform
+// resolves both spellings to the same log stream.
+func AlternateTargetType(targetType string) string {
+	if targetType == targetLogStream {
+		return targetAgentStream
+	}
+	return targetLogStream
+}
 
 // Source names the controls to read: an agent registered in Agent Control
 // and the target (a log stream) its controls are bound to.
@@ -94,9 +118,9 @@ func (s Source) RequestURL() (string, error) {
 	default:
 		return "", fail("endpoint_invalid", "the endpoint must use https")
 	}
-	name := strings.TrimSpace(s.AgentName)
-	if name == "" || utf8.RuneCountInString(name) > 255 || !printable(name) {
-		return "", fail("agent_invalid", "the agent name must be 1 to 255 printable characters")
+	name, err := NormalizeAgentName(s.AgentName)
+	if err != nil {
+		return "", err
 	}
 	if s.TargetType != targetLogStream && s.TargetType != targetAgentStream {
 		return "", fail("target_invalid", "the target type must be %s or %s", targetLogStream, targetAgentStream)
@@ -165,6 +189,8 @@ func Fetch(ctx context.Context, client *http.Client, source Source) ([]byte, err
 			"the API key cannot read this agent's controls (HTTP 403); a project-scoped key cannot, use a user-level key")
 	case response.StatusCode == http.StatusNotFound:
 		return nil, fail("agent_not_found", "Agent Control has no such agent or target (HTTP 404); an administrator registers the agent")
+	case response.StatusCode == http.StatusUnprocessableEntity:
+		return nil, fail("request_invalid", "Agent Control refused the agent name or target as invalid (HTTP 422)")
 	case response.StatusCode != http.StatusOK:
 		return nil, fail("http_status", "Agent Control answered HTTP %d", response.StatusCode)
 	}
@@ -197,15 +223,6 @@ func loopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-func printable(value string) bool {
-	for _, character := range value {
-		if character < 0x20 || character == 0x7f {
-			return false
-		}
-	}
-	return true
 }
 
 func isTimeout(err error) bool {

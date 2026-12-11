@@ -154,6 +154,27 @@ func Sync(ctx context.Context, options Options) Result {
 	result.IgnoredControls = snapshot.IgnoredControls
 	result.Rules = len(snapshot.Rules)
 
+	// A binding's target type must match exactly, so a configured type
+	// spelled differently from the binding returns a valid empty snapshot
+	// and would remove every synced rule. Before trusting an empty
+	// snapshot, check that the other spelling binds no DefenseClaw control.
+	if snapshot.MatchingControls == 0 {
+		other := options.Source
+		other.TargetType = AlternateTargetType(other.TargetType)
+		otherBody, err := Fetch(ctx, options.Client, other)
+		if err != nil {
+			return failWith(ResultFailed, fail("target_check_failed",
+				"no DefenseClaw controls are bound with target type %s, and target type %s could not be checked",
+				options.Source.TargetType, other.TargetType))
+		}
+		otherSnapshot, err := ParseSnapshot(otherBody)
+		if err != nil || otherSnapshot.MatchingControls > 0 {
+			return failWith(ResultRejected, fail("target_type_mismatch",
+				"no DefenseClaw controls are bound with target type %s, but some are bound with %s; set --target-type %s",
+				options.Source.TargetType, other.TargetType, other.TargetType))
+		}
+	}
+
 	existing, readErr := os.ReadFile(options.OutPath)
 	exists := readErr == nil
 	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {

@@ -47,10 +47,23 @@ func TestRequestURLAsksForEnabledRenderedControls(t *testing.T) {
 		t.Fatalf("URL\n got %s\nwant %s", got, want)
 	}
 	source := testSource("https://api.example.com")
-	source.AgentName = "team/agent one"
+	source.AgentName = "  DefenseClaw-Desk:01  "
 	got, err = source.RequestURL()
-	if err != nil || !strings.Contains(got, "/agents/team%2Fagent%20one/controls") {
-		t.Fatalf("URL %q (%v) does not escape the agent name", got, err)
+	if err != nil || !strings.Contains(got, "/agents/defenseclaw-desk:01/controls") {
+		t.Fatalf("URL %q (%v) does not carry the agent name as Agent Control normalizes it", got, err)
+	}
+}
+
+func TestAgentNameFollowsAgentControlRules(t *testing.T) {
+	for _, name := range []string{"nobody", "team/agent-one", "agent name x", "défenseclaw", strings.Repeat("a", 256)} {
+		if _, err := NormalizeAgentName(name); err == nil {
+			t.Errorf("agent name %q accepted; Agent Control refuses it", name)
+		}
+	}
+	for _, name := range []string{"defenseclaw", "DefenseClaw", "desk:amd-it_01"} {
+		if _, err := NormalizeAgentName(name); err != nil {
+			t.Errorf("agent name %q refused: %v", name, err)
+		}
 	}
 }
 
@@ -109,6 +122,7 @@ func TestFetchMapsFailures(t *testing.T) {
 		http.StatusUnauthorized:        "unauthorized",
 		http.StatusForbidden:           "forbidden",
 		http.StatusNotFound:            "agent_not_found",
+		http.StatusUnprocessableEntity: "request_invalid",
 		http.StatusInternalServerError: "http_status",
 		http.StatusFound:               "redirect_refused",
 	} {

@@ -19,10 +19,16 @@ detection-only, as for any pattern-only rule.
   `https`, or `http` on a loopback address for local testing. Redirects are
   not followed.
 - `--agent-name` is an agent an administrator registered once. The device
-  never registers one: registering needs create permission.
+  never registers one: registering needs create permission. Agent Control's
+  rules apply: 10 to 255 characters of lower case letters, digits, `:`, `_`
+  or `-` (the name is trimmed and lower-cased first).
 - `--target-type` (`log_stream` by default, or `agent_stream`) and
   `--target-id` name the binding target. Agent Control matches the type
-  exactly, so use the spelling the binding was created with.
+  exactly, so use the spelling the binding was created with. When the
+  configured spelling binds no DefenseClaw control, the sync checks the other
+  spelling: if that one binds some, the sync is rejected
+  (`target_type_mismatch`) instead of removing the rules in force; if it
+  cannot be checked, the sync fails (`target_check_failed`).
 - The API key comes from the variable `--api-key-env` names
   (`SPLUNK_AO_API_KEY` by default) and is sent in `--api-key-header`
   (`Splunk-AO-API-Key` by default). It is never printed. A project-scoped key
